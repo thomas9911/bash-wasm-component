@@ -13,3 +13,4 @@ wit-bindgen = "0.62.0"
 
 [features]
 python = ["bashkit/python"]
+jq = ["bashkit/jq"]
