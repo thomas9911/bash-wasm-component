@@ -79,6 +79,10 @@ impl GuestBashRunner for BashRunner {
         Ok(items)
     }
 
+    fn list_commands(&self) -> Vec<String> {
+        self.bash.lock().unwrap().builtin_names()
+    }
+
     fn execute(&self, bash_script: String) -> Result<String, String> {
         let mut bash = self.bash.lock().unwrap();
         self.runtime.block_on(async {

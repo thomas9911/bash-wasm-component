@@ -25,6 +25,18 @@ with open('/tmp/data.txt', 'w') as f:
         #[cfg(feature = "python")]
         dbg!(runner.execute("cat /tmp/data.txt | grep python")?);
 
+        let commands = runner.list_commands();
+        dbg!(commands.iter().any(|c| c == "echo"));
+        #[cfg(feature = "python")]
+        dbg!(commands.iter().any(|c| c == "python3"));
+        #[cfg(not(feature = "python"))]
+        dbg!(commands.iter().any(|c| c == "python3"));
+
+        #[cfg(feature = "jq")]
+        dbg!(runner.execute(r#"echo '{"a":1}' | jq .a"#)?);
+        #[cfg(feature = "jq")]
+        dbg!(commands.iter().any(|c| c == "jq"));
+
         dbg!(runner.execute_exit_response("echo hello && >&2 echo error && exit 24")?);
 
         Ok(String::new())
