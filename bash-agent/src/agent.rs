@@ -1,4 +1,4 @@
-use crate::anthropic::{BASH_TOOL_NAME, ContentBlock, Message, Request, Response};
+use crate::llm::{BASH_TOOL_NAME, ContentBlock, Message, Request, Response};
 
 pub const MAX_TURNS: usize = 25;
 const MAX_LOGGED_CHARS: usize = 1000;

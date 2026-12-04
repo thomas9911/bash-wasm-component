@@ -2,7 +2,8 @@ package example:bash-agent;
 
 interface agent {
     /// Downloads the zip at `zip-url`, loads its files into a bash context
-    /// and lets Claude work on `prompt` using that context as a tool.
+    /// and lets the configured LLM (Anthropic or OpenAI-compatible) work on
+    /// `prompt` using that context as a tool.
     run: func(zip-url: string, prompt: string) -> result<string, string>;
 }
 

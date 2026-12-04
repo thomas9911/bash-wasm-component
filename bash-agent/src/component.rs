@@ -3,10 +3,12 @@ wit_bindgen::generate!({ generate_all });
 use self::example::bash::bash::BashRunner;
 use self::exports::example::bash_agent::agent::Guest;
 use crate::agent::{self, Llm, Shell, ShellOutput, Task};
-use crate::anthropic::{self, Request, Response};
+use crate::anthropic;
 use crate::archive;
-use crate::config::Config;
+use crate::config::{Config, Provider};
 use crate::http;
+use crate::llm::{Request, Response};
+use crate::openai;
 
 struct Component;
 
@@ -22,20 +24,38 @@ impl Shell for RunnerShell {
     }
 }
 
-struct AnthropicLlm {
+struct ApiLlm {
+    provider: Provider,
     api_key: String,
-    messages_url: String,
+    base_url: String,
 }
 
-impl Llm for AnthropicLlm {
+impl Llm for ApiLlm {
     fn complete(&self, request: &Request) -> Result<Response, String> {
-        let body = serde_json::to_vec(request).map_err(|e| e.to_string())?;
-        let headers = [
-            ("x-api-key", self.api_key.as_str()),
-            ("anthropic-version", anthropic::API_VERSION),
-        ];
-        let response = http::post_json(&self.messages_url, &headers, body)?;
-        anthropic::parse_response(response.status, &response.body)
+        let (url, body) = match self.provider {
+            Provider::Anthropic => (
+                format!("{}{}", self.base_url, anthropic::MESSAGES_PATH),
+                serde_json::to_vec(&anthropic::request_json(request))
+                    .map_err(|e| e.to_string())?,
+            ),
+            Provider::OpenAi => (
+                format!("{}{}", self.base_url, openai::CHAT_COMPLETIONS_PATH),
+                serde_json::to_vec(&openai::request_json(request)).map_err(|e| e.to_string())?,
+            ),
+        };
+        let authorization = format!("Bearer {}", self.api_key);
+        let headers = match self.provider {
+            Provider::Anthropic => vec![
+                ("x-api-key", self.api_key.as_str()),
+                ("anthropic-version", anthropic::API_VERSION),
+            ],
+            Provider::OpenAi => vec![("authorization", authorization.as_str())],
+        };
+        let response = http::post_json(&url, &headers, body)?;
+        match self.provider {
+            Provider::Anthropic => anthropic::parse_response(response.status, &response.body),
+            Provider::OpenAi => openai::parse_response(response.status, &response.body),
+        }
     }
 }
 
@@ -55,22 +75,23 @@ impl Guest for Component {
         }
 
         let system = agent::system_prompt(&paths, &extracted.skipped, &shell.0.list_commands());
-        let llm = AnthropicLlm {
-            api_key: config.api_key,
-            messages_url: format!("{}{}", config.base_url, anthropic::MESSAGES_PATH),
-        };
         let log = |line: &str| {
             if config.debug {
                 eprintln!("[bash-agent] {line}");
             }
         };
         log(&format!(
-            "loaded {} files, skipped {}",
+            "provider {:?}, loaded {} files, skipped {}",
+            config.provider,
             paths.len(),
             extracted.skipped.len()
         ));
         agent::run(
-            &llm,
+            &ApiLlm {
+                provider: config.provider,
+                api_key: config.api_key,
+                base_url: config.base_url,
+            },
             &shell,
             &Task {
                 model: &config.model,
