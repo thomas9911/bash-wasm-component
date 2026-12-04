@@ -1,117 +1,44 @@
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::llm::{ContentBlock, MAX_TOKENS, Request, Response};
 
 pub const MESSAGES_PATH: &str = "/v1/messages";
 pub const API_VERSION: &str = "2023-06-01";
-pub const BASH_TOOL_NAME: &str = "bash";
-const MAX_TOKENS: u32 = 4096;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ContentBlock {
-    Text {
-        text: String,
-    },
-    ToolUse {
-        id: String,
-        name: String,
-        input: Value,
-    },
-    ToolResult {
-        tool_use_id: String,
-        content: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        is_error: bool,
-    },
-    /// Block types we don't interpret (e.g. thinking); kept verbatim so they round-trip.
-    #[serde(untagged)]
-    Unknown(Value),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Message {
-    pub role: &'static str,
-    pub content: Vec<ContentBlock>,
-}
-
-impl Message {
-    pub fn user_text(text: &str) -> Self {
-        Self::user(vec![ContentBlock::Text { text: text.into() }])
-    }
-
-    pub fn user(content: Vec<ContentBlock>) -> Self {
-        Self {
-            role: "user",
-            content,
-        }
-    }
-
-    pub fn assistant(content: Vec<ContentBlock>) -> Self {
-        Self {
-            role: "assistant",
-            content,
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-pub struct Request<'a> {
-    pub model: &'a str,
-    pub max_tokens: u32,
-    pub system: &'a str,
-    pub tools: Vec<Value>,
-    pub messages: &'a [Message],
-}
-
-impl<'a> Request<'a> {
-    pub fn new(model: &'a str, system: &'a str, messages: &'a [Message]) -> Self {
-        Self {
-            model,
-            max_tokens: MAX_TOKENS,
-            system,
-            tools: vec![bash_tool()],
-            messages,
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
-pub struct Response {
-    pub content: Vec<ContentBlock>,
-    pub stop_reason: Option<String>,
-}
-
-impl Response {
-    pub fn text(&self) -> String {
-        self.content
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-}
-
-pub fn bash_tool() -> Value {
+/// Serialize a provider-neutral request into the Anthropic messages wire format.
+pub fn request_json(request: &Request) -> Value {
     json!({
-        "name": BASH_TOOL_NAME,
-        "description": "Run a bash script in a persistent sandboxed shell whose filesystem holds the project files. Returns the exit code, stdout and stderr.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "script": { "type": "string", "description": "The bash script to run." }
-            },
-            "required": ["script"]
-        }
+        "model": request.model,
+        "max_tokens": MAX_TOKENS,
+        "system": request.system,
+        "tools": request
+            .tools
+            .iter()
+            .map(|tool| json!({
+                "name": tool.name,
+                "description": tool.description,
+                "input_schema": tool.parameters,
+            }))
+            .collect::<Vec<_>>(),
+        "messages": request.messages,
     })
+}
+
+#[derive(serde::Deserialize)]
+struct WireResponse {
+    content: Vec<ContentBlock>,
+    #[serde(default)]
+    stop_reason: Option<String>,
 }
 
 pub fn parse_response(status: u16, body: &[u8]) -> Result<Response, String> {
     if (200..300).contains(&status) {
-        return serde_json::from_slice(body)
-            .map_err(|e| format!("invalid Anthropic response: {e}"));
+        let wire: WireResponse = serde_json::from_slice(body)
+            .map_err(|e| format!("invalid Anthropic response: {e}"))?;
+        return Ok(Response {
+            content: wire.content,
+            stop_reason: wire.stop_reason,
+        });
     }
     let detail = serde_json::from_slice::<Value>(body)
         .ok()
@@ -123,11 +50,12 @@ pub fn parse_response(status: u16, body: &[u8]) -> Result<Response, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llm::{Message, bash_tool};
 
     #[test]
     fn request_has_bash_tool_and_messages() {
         let messages = [Message::user_text("hi")];
-        let value = serde_json::to_value(Request::new("m", "sys", &messages)).unwrap();
+        let value = request_json(&Request::new("m", "sys", &messages));
 
         assert_eq!(value["model"], "m");
         assert_eq!(value["system"], "sys");
@@ -137,6 +65,11 @@ mod tests {
             value["messages"][0],
             json!({"role": "user", "content": [{"type": "text", "text": "hi"}]})
         );
+    }
+
+    #[test]
+    fn tool_spec_matches_bash_tool() {
+        assert_eq!(bash_tool().name, crate::llm::BASH_TOOL_NAME);
     }
 
     #[test]

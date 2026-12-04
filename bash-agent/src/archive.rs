@@ -40,10 +40,11 @@ pub fn extract(bytes: &[u8]) -> Result<Extracted, String> {
             continue;
         }
         // enclosed_name silently strips a leading `/`; absolute paths are rejected instead.
+        // The sandbox filesystem is POSIX-style, so normalize Windows separators.
         let path = Some(entry.name_raw())
             .filter(|raw| !raw.starts_with(b"/"))
             .and_then(|_| entry.enclosed_name())
-            .and_then(|p| p.to_str().map(str::to_owned))
+            .and_then(|p| p.to_str().map(|s| s.replace('\\', "/")))
             .ok_or_else(|| {
                 format!(
                     "unsafe path in zip: {}",
